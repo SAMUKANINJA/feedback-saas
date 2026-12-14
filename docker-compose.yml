@@ -1,0 +1,35 @@
+# Full stack: PostgreSQL, the API (with demo data) and the web app wired to it.
+#   docker compose up --build
+# Web: http://localhost:3000 · API: http://localhost:3001 · API docs: http://localhost:3001/docs
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d signalboard"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    environment:
+      DATABASE_URL: postgresql://signalboard:signalboard@db:5432/signalboard
+      JWT_SECRET: local-docker-secret-change-me-0123456789
+      CORS_ORIGINS: http://localhost:3000
+      SEED_LANG: ${SEED_LANG:-en}
+    ports: ["3001:3001"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:3001
+    ports: ["3000:80"]
+    depends_on: [api]

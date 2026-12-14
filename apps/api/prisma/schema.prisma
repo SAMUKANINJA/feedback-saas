@@ -1,0 +1,155 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Plan {
+  FREE
+  PRO
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum Status {
+  OPEN
+  PLANNED
+  IN_PROGRESS
+  DONE
+  CLOSED
+}
+
+// Tenants. Not behind row-level security: the public portal looks them up by slug.
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  plan        Plan         @default(FREE)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  memberships Membership[]
+  boards      Board[]
+  posts       Post[]
+  votes       Vote[]
+  comments    Comment[]
+  invitations Invitation[]
+
+  @@map("organizations")
+}
+
+// Accounts. One person can belong to several organizations.
+model User {
+  id           String       @id @default(cuid())
+  name         String
+  email        String       @unique
+  passwordHash String       @map("password_hash")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  memberships  Membership[]
+
+  @@map("users")
+}
+
+// Every table below carries org_id and is protected by row-level security
+// (see the rls migration): a query only sees rows of the organization set
+// for the current transaction, even if the code forgets a WHERE clause.
+
+model Membership {
+  id        String       @id @default(cuid())
+  orgId     String       @map("org_id")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String       @map("user_id")
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role         @default(MEMBER)
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@unique([orgId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Board {
+  id          String       @id @default(cuid())
+  orgId       String       @map("org_id")
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String
+  slug        String
+  description String       @default("")
+  isPublic    Boolean      @default(true) @map("is_public")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  posts       Post[]
+
+  @@unique([orgId, slug])
+  @@map("boards")
+}
+
+model Post {
+  id         String       @id @default(cuid())
+  orgId      String       @map("org_id")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  boardId    String       @map("board_id")
+  board      Board        @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  authorId   String?      @map("author_id")
+  authorName String       @map("author_name")
+  title      String
+  body       String       @default("")
+  status     Status       @default(OPEN)
+  voteCount  Int          @default(0) @map("vote_count")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  votes      Vote[]
+  comments   Comment[]
+
+  @@index([orgId, boardId, status])
+  @@map("posts")
+}
+
+model Vote {
+  id        String       @id @default(cuid())
+  orgId     String       @map("org_id")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  postId    String       @map("post_id")
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  // "user:<id>" for signed-in members, "visitor:<token>" for the public portal.
+  voterKey  String       @map("voter_key")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@unique([postId, voterKey])
+  @@map("votes")
+}
+
+model Comment {
+  id         String       @id @default(cuid())
+  orgId      String       @map("org_id")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  postId     String       @map("post_id")
+  post       Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId   String?      @map("author_id")
+  authorName String       @map("author_name")
+  body       String
+  isInternal Boolean      @default(false) @map("is_internal")
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  @@index([postId])
+  @@map("comments")
+}
+
+model Invitation {
+  id         String       @id @default(cuid())
+  orgId      String       @map("org_id")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  email      String
+  role       Role         @default(MEMBER)
+  token      String       @unique
+  acceptedAt DateTime?    @map("accepted_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  @@map("invitations")
+}

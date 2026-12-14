@@ -1,0 +1,30 @@
+{
+  "name": "signalboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-tenant customer feedback SaaS: feedback boards, votes, comments, public roadmap, roles and plans. Next.js, TypeScript, Fastify, PostgreSQL with row-level security and Prisma.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:core": "npm run build -w @signalboard/core",
+    "build": "npm run build:core && npm run build -w @signalboard/api && npm run build -w @signalboard/web",
+    "lint": "npm run build:core && npm run lint --workspaces",
+    "test": "npm run build:core && npm run test --workspaces",
+    "dev:api": "npm run dev -w @signalboard/api",
+    "dev:web": "npm run dev -w @signalboard/web",
+    "db:migrate": "npm run db:migrate -w @signalboard/api",
+    "db:seed": "npm run db:seed -w @signalboard/api"
+  },
+  "devDependencies": {
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}
