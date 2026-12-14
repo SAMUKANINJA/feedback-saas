@@ -1,0 +1,9 @@
+node_modules
+dist
+out
+.next
+apps/api/src/generated
+.env
+*.tsbuildinfo
+next-env.d.ts
+coverage
