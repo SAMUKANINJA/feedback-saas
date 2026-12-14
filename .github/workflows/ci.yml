@@ -1,0 +1,100 @@
+name: CI and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    env:
+      # The app and the tests use a normal role: a superuser would skip row-level security.
+      DATABASE_URL: postgresql://signalboard:signalboard@localhost:5432/signalboard_test
+      APP_DATABASE_URL: postgresql://signalboard:signalboard@localhost:5432/signalboard
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Create the database role and databases
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -c "CREATE ROLE signalboard LOGIN PASSWORD 'signalboard'"
+          psql -h localhost -U postgres -c "CREATE DATABASE signalboard OWNER signalboard"
+          psql -h localhost -U postgres -c "CREATE DATABASE signalboard_test OWNER signalboard"
+
+      - run: npm ci
+      - run: npm run build:core
+      - name: Apply migrations
+        working-directory: apps/api
+        run: |
+          npx prisma migrate deploy
+          DATABASE_URL=$APP_DATABASE_URL npx prisma migrate deploy
+      - run: npm run lint
+      - run: npm run build --workspace @signalboard/api
+
+      - name: Start the API with demo data
+        working-directory: apps/api
+        env:
+          JWT_SECRET: ci-secret-only-for-tests-0123456789abcdef
+        run: |
+          DATABASE_URL=$APP_DATABASE_URL node dist/seed.js
+          DATABASE_URL=$APP_DATABASE_URL nohup node dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3001/health && exit 0; sleep 1; done
+          cat api.log; exit 1
+
+      # Core rules, API e2e (tenant isolation, plans, roles) and the web contract test
+      # that runs the same scenario against the browser demo and the real API.
+      - run: npm test
+        env:
+          SIGNALBOARD_API_URL: http://localhost:3001
+
+      - name: Build the static demo for GitHub Pages
+        run: npm run build --workspace @signalboard/web
+        env:
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
+      - run: touch apps/web/out/.nojekyll
+
+      - name: Build the Docker images
+        run: |
+          docker build -f apps/api/Dockerfile -t signalboard-api .
+          docker build -f apps/web/Dockerfile -t signalboard-web .
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: apps/web/out
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
