@@ -1,8 +1,31 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createBackend, BackendError, type Backend, type Session } from "@/lib/backend";
-import { DICTIONARIES, interpolate, isLang, LANG_STORAGE_KEY, langFromTag, localeOf, type Dictionary, type Lang } from "@/lib/i18n";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  createBackend,
+  BackendError,
+  LocalBackend,
+  type Backend,
+  type Session,
+} from "@/lib/backend";
+import {
+  DICTIONARIES,
+  interpolate,
+  isLang,
+  LANG_STORAGE_KEY,
+  langFromTag,
+  localeOf,
+  type Dictionary,
+  type Lang,
+} from "@/lib/i18n";
 
 interface AppState {
   ready: boolean;
@@ -49,20 +72,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLangState(initial);
     setDark(document.documentElement.classList.contains("dark"));
     document.documentElement.removeAttribute("data-pending");
-    refreshSession().finally(() => setReady(true));
-  }, [refreshSession]);
+    const relocalized =
+      backend instanceof LocalBackend
+        ? backend.relocalize().catch(() => false)
+        : Promise.resolve(false);
+    relocalized.then(() => refreshSession()).finally(() => setReady(true));
+  }, [backend, refreshSession]);
 
   useEffect(() => {
     document.documentElement.lang = localeOf(lang);
   }, [lang]);
 
-  const setLang = useCallback((next: Lang) => {
-    langRef.current = next;
-    setLangState(next);
-    try {
-      localStorage.setItem(LANG_STORAGE_KEY, next);
-    } catch {}
-  }, []);
+  const setLang = useCallback(
+    (next: Lang) => {
+      langRef.current = next;
+      setLangState(next);
+      try {
+        localStorage.setItem(LANG_STORAGE_KEY, next);
+      } catch {}
+      // In the browser demo, untouched sample data follows the language; reload to show it.
+      if (backend instanceof LocalBackend) {
+        backend.relocalize().then((changed) => {
+          if (changed) window.location.reload();
+        });
+      }
+    },
+    [backend],
+  );
 
   const toggleTheme = useCallback(() => {
     setDark((prev) => {
@@ -88,14 +124,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const d = DICTIONARIES[lang];
-  const t = useCallback((template: string, vars?: Record<string, string | number>) => interpolate(template, vars), []);
+  const t = useCallback(
+    (template: string, vars?: Record<string, string | number>) =>
+      interpolate(template, vars),
+    [],
+  );
 
   const errorText = useCallback(
     (error: unknown) => {
       if (!(error instanceof BackendError)) return d.errors.internal;
       if (error.code === "plan_limit") {
-        if (error.blockers.length) return interpolate(d.errors.plan_blockers, { limits: error.blockers.map((b) => d.limits[b]).join(", ") });
-        return interpolate(d.errors.plan_limit, { limit: error.limit ? d.limits[error.limit] : "" });
+        if (error.blockers.length)
+          return interpolate(d.errors.plan_blockers, {
+            limits: error.blockers.map((b) => d.limits[b]).join(", "),
+          });
+        return interpolate(d.errors.plan_limit, {
+          limit: error.limit ? d.limits[error.limit] : "",
+        });
       }
       return d.errors[error.code] ?? d.errors.internal;
     },
@@ -122,7 +167,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider value={value}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4"
+      >
         {toastText && (
           <div className="pointer-events-auto rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg dark:bg-white dark:text-slate-900">
             {toastText}
